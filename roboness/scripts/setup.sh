@@ -20,6 +20,15 @@ venv-vllm/bin/vllm --version
 
 if [ ! -x venv-sim/bin/python ] || ! venv-sim/bin/python -c 'import pybullet' 2>/dev/null; then
 	uv venv --python 3.12 venv-sim
-	VIRTUAL_ENV=venv-sim uv pip install pybullet numpy pillow
+	VIRTUAL_ENV=venv-sim uv pip install pybullet numpy pillow imageio imageio-ffmpeg
 fi
 venv-sim/bin/python -c 'import pybullet, numpy; print("pybullet ok")'
+
+# ALFWorld (text) benchmark: package and game data (~2.3 GB).
+if [ ! -x venv-alf/bin/alfworld-download ]; then
+	uv venv --python 3.12 venv-alf
+	VIRTUAL_ENV=venv-alf uv pip install alfworld
+fi
+if [ ! -d alfworld-data/json_2.1.1 ]; then
+	ALFWORLD_DATA="$ROBONESS_HOME/alfworld-data" venv-alf/bin/alfworld-download
+fi

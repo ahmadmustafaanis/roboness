@@ -4,13 +4,24 @@ An agent harness for robotics.
 
 Roboness started as a fork of [earendil-works/pi](https://github.com/earendil-works/pi) (MIT). The Pi packages (`packages/`, `apps/`) are unchanged. Pi's own docs are in [packages/coding-agent/docs](packages/coding-agent/docs). The robotics code lives in [`roboness/`](roboness).
 
+## Demo
+
+Qwen3-8B with thinking on, running inside the Pi harness. It stacks the red block on the blue block using only the primitive tools (`move_to`, `open_gripper`, `close_gripper`, `get_scene`). The side panel shows the model's reasoning for each turn, the tool call it made, and the result the sim returned.
+
+![Demo: stack_two with primitive tools, model thinking in the side panel](roboness/demo/media/stack_two_primitive_thinking.gif)
+
+[MP4 version](roboness/demo/media/stack_two_primitive_thinking.mp4). The video is a replay of a recorded run ([episode JSON](roboness/results/demo_episode_stack_two_primitive_thinking.json)). PyBullet in DIRECT mode (headless, no GUI) is deterministic, so [`make_demo.py`](roboness/demo/make_demo.py) re-runs the recorded tool calls with rendering on. It refuses to write a video if the replayed result differs from the recorded one. The reasoning text is shown as the model wrote it. The typing animation is paced for viewing, not real time; the recorded episode took 194 s.
+
 ## Layout
 
 | Path | What |
 |---|---|
 | [`roboness/sim/`](roboness/sim) | PyBullet tabletop with a Franka Panda, 4 cm colored blocks and colored target zones. Includes the task suite, a JSON-over-HTTP sim server, and an oracle check |
 | [`roboness/harness/robot-tools.ts`](roboness/harness/robot-tools.ts) | Robot tools for Pi (`get_scene`, `move_to`, `open_gripper`, `close_gripper`, `pick`, `place`) and the system prompt |
-| [`roboness/eval/run-eval.ts`](roboness/eval/run-eval.ts) | Eval runner: one Pi session per episode, robot tools only, success read from sim state |
+| [`roboness/harness/agent-run.ts`](roboness/harness/agent-run.ts) | Shared episode runner: one in-memory Pi session per episode with only the given tools, a tool-call cap, a timeout, and per-turn thinking and tool calls recorded |
+| [`roboness/eval/run-eval.ts`](roboness/eval/run-eval.ts) | Tabletop eval runner: success read from sim state |
+| [`roboness/bench/alfworld/`](roboness/bench/alfworld) | ALFWorld (text) benchmark: game loader with the standard split filters, game server, runner |
+| [`roboness/demo/make_demo.py`](roboness/demo/make_demo.py) | Renders a recorded episode as a video with the model's thinking in a side panel |
 | [`roboness/eval/models.json`](roboness/eval/models.json) | Model config (a local vLLM server; add any Pi provider here) |
 | [`roboness/scripts/`](roboness/scripts) | `setup.sh` (Node 22, vLLM, PyBullet), `serve_model.sh`, `run_eval.sh` |
 | [`roboness/results/`](roboness/results) | Raw results, including a full tool-call trace for every episode |
@@ -54,14 +65,40 @@ What the traces show:
 
 Raw results, including every episode's tool-call trace, are in [`roboness/results/`](roboness/results).
 
-### Reproduce
+## Benchmark: ALFWorld (valid_unseen)
+
+[ALFWorld](https://github.com/alfworld/alfworld) is a standard text benchmark of household tasks for an embodied agent. This run uses the `valid_unseen` split, the same 134 games that published results use. Each game gets a fresh Pi session with two tools: `act(command)` and `list_actions()`. The agent has 50 environment steps (as in ReAct), and success is the game's own `won` flag.
+
+**Setup differences from ReAct:** this run is zero-shot, and `list_actions` lets the model see the valid commands. ReAct put 2 example episodes per task type in the prompt and gave no command list. So compare this score with other zero-shot results that also give a command list, not with ReAct's number.
+
+| task type | Qwen3-8B, thinking off |
+|---|---|
+| `look_at_obj_in_light` | 9/18 |
+| `pick_and_place_simple` | 1/24 |
+| `pick_clean_then_place_in_recep` | 1/31 |
+| `pick_heat_then_place_in_recep` | 3/23 |
+| `pick_cool_then_place_in_recep` | 1/21 |
+| `pick_two_obj_and_place` | 0/17 |
+| **total** | **15/134 (11.2%)** |
+
+**Most of the failures come from the tool interface, not from planning.** In 56 of the 134 games the model never took a single environment step. After seeing the command list, it called the commands themselves as tool names, for example a tool call named `go to desk 1` instead of `act({"command": "go to desk 1"})`. Pi rejects these as unknown tools.
+
+Of the 78 games where the model did act, it solved 15 (19%). In the rest it mostly repeated an action that had no effect until it ran out of steps. For example, it called `use desklamp 1` again and again without first picking up the object.
+
+Raw results: [`roboness/results/alfworld-valid_unseen_qwen3-8b_thinking-off.json`](roboness/results/alfworld-valid_unseen_qwen3-8b_thinking-off.json).
+
+## Reproduce
 
 ```bash
-ROBONESS_HOME=/mnt/scratch/roboness roboness/scripts/setup.sh   # Node 22, vLLM, PyBullet
+ROBONESS_HOME=/mnt/scratch/roboness roboness/scripts/setup.sh   # Node 22, vLLM, PyBullet, ALFWorld
 npm ci --ignore-scripts && npm run build                        # build the Pi packages
 roboness/scripts/serve_model.sh &                               # Qwen3-8B on :8000
 (cd roboness/sim && python oracle_check.py --seeds 5)           # should print oracle: 30/30
 SIMS=8 roboness/scripts/run_eval.sh --toolsets skill,primitive --seeds 5 --thinking off \
   --out roboness/results/qwen3-8b_thinking-off.json
 python3 roboness/eval/report.py roboness/results/*.json
+ENVS=8 roboness/scripts/run_alfworld.sh --split valid_unseen --thinking off \
+  --out roboness/results/alfworld-valid_unseen_qwen3-8b_thinking-off.json
+python roboness/demo/make_demo.py roboness/results/demo_episode_stack_two_primitive_thinking.json \
+  --mp4 demo.mp4 --gif demo.gif --gif-width 720 --gif-fps 8
 ```

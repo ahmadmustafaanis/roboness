@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Callable
 
 import numpy as np
 import pybullet as p
@@ -50,6 +51,14 @@ class Tabletop:
 		self.held: str | None = None
 		self._grasp_cid: int | None = None
 		self.steps = 0
+		# Called after every physics step; the demo renderer uses it to capture frames.
+		self.on_step: Callable[[int], None] | None = None
+
+	def _step(self) -> None:
+		p.stepSimulation(physicsClientId=self.cid)
+		self.steps += 1
+		if self.on_step is not None:
+			self.on_step(self.steps)
 
 	# ---------- scene ----------
 	def reset(self, blocks: dict[str, tuple[float, float]], zones: dict[str, tuple[float, float]]) -> None:
@@ -99,8 +108,7 @@ class Tabletop:
 
 	def settle(self, n: int = 240) -> None:
 		for _ in range(n):
-			p.stepSimulation(physicsClientId=self.cid)
-			self.steps += 1
+			self._step()
 
 	# ---------- state ----------
 	def ee_pos(self) -> np.ndarray:
@@ -164,8 +172,7 @@ class Tabletop:
 		q[6] = float(np.clip(q[6] + YAW_SIGN * yaw, -2.9, 2.9))
 		self._hold_arm(q)
 		for i in range(1500):
-			p.stepSimulation(physicsClientId=self.cid)
-			self.steps += 1
+			self._step()
 			if i > 30 and i % 10 == 0:
 				joint_err = max(
 					abs(p.getJointState(self.robot, j, physicsClientId=self.cid)[0] - qj) for j, qj in zip(self.arm_joints, q)
