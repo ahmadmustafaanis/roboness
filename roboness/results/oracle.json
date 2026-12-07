@@ -1,0 +1,182 @@
+[
+ {
+  "task": "lift",
+  "seed": 0,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "lift",
+  "seed": 1,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "lift",
+  "seed": 2,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "lift",
+  "seed": 3,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "lift",
+  "seed": 4,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "place_in_zone",
+  "seed": 0,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "place_in_zone",
+  "seed": 1,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "place_in_zone",
+  "seed": 2,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "place_in_zone",
+  "seed": 3,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "place_in_zone",
+  "seed": 4,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "stack_two",
+  "seed": 0,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "stack_two",
+  "seed": 1,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "stack_two",
+  "seed": 2,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "stack_two",
+  "seed": 3,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "stack_two",
+  "seed": 4,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "stack_three",
+  "seed": 0,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "stack_three",
+  "seed": 1,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "stack_three",
+  "seed": 2,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "stack_three",
+  "seed": 3,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "stack_three",
+  "seed": 4,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "sort_by_color",
+  "seed": 0,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "sort_by_color",
+  "seed": 1,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "sort_by_color",
+  "seed": 2,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "sort_by_color",
+  "seed": 3,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "sort_by_color",
+  "seed": 4,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "nearest_to_zone",
+  "seed": 0,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "nearest_to_zone",
+  "seed": 1,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "nearest_to_zone",
+  "seed": 2,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "nearest_to_zone",
+  "seed": 3,
+  "oracle_success": true,
+  "solved_at_start": false
+ },
+ {
+  "task": "nearest_to_zone",
+  "seed": 4,
+  "oracle_success": true,
+  "solved_at_start": false
+ }
+]
