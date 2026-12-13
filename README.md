@@ -26,6 +26,10 @@ Qwen3-8B with thinking on, running inside the Pi harness. It stacks the red bloc
 
 ## Layout
 
+![Repo map: roboness/, the kept Pi packages and repo tooling, with import links](docs/repo-map.svg)
+
+Magenta dashed lines are imports; dotted ones are the HTTP calls from the harness to the Python env servers. [`docs/repo-map.html`](docs/repo-map.html) is an interactive version (open it locally: pan, zoom, search, click a node for its imports and importers). Regenerate both with `python3 scripts/repo-map.py`.
+
 | Path | What |
 |---|---|
 | [`roboness/harness/loop.ts`](roboness/harness/loop.ts) | The agent loop above |
