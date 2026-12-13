@@ -125,4 +125,4 @@ python roboness/demo/make_demo.py roboness/results/demo_episode_stack_two_primit
 
 ## Thanks
 
-Roboness started from [Pi](https://github.com/earendil-works/pi) by Earendil (MIT). Its model layer (`packages/ai`, with `packages/schema` and `packages/telemetry`) is what Roboness uses to talk to any LLM provider or a local OpenAI-compatible server.
+Thanks to [Pi](https://github.com/earendil-works/pi) for open-sourcing their harness.
