@@ -1,18 +1,20 @@
 /**
- * Roboness tabletop eval: run the Pi agent loop on tabletop tasks in PyBullet and score success from sim state.
+ * Roboness tabletop eval: run the agent loop on tabletop tasks in PyBullet and score success from sim state.
  *
  *   node roboness/eval/run-eval.ts --sims http://127.0.0.1:7000,http://127.0.0.1:7001 \
  *     --toolsets skill,primitive --seeds 5 --thinking off --out roboness/results/run.json
  *
- * One Pi session per episode, no built-in coding tools, only the robot tools. Episodes are spread across the
- * sim servers; the model server batches the concurrent requests.
+ * Episodes are spread across the sim servers; the model server batches the concurrent requests.
  */
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { type AgentRun, createAgentRunner, runPool, type ThinkingLevel } from "../harness/agent-run.ts";
-import { robotTools, SimClient, systemPrompt, type ToolSet } from "../harness/robot-tools.ts";
+import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { HttpEnv, runPool } from "../harness/env.ts";
+import { createAgent, type EpisodeRun } from "../harness/loop.ts";
+import { loadModel } from "../harness/model.ts";
+import { type ToolSet, tabletopPrompt, tabletopTools } from "../harness/tabletop.ts";
 
 const TASKS = ["lift", "place_in_zone", "stack_two", "stack_three", "sort_by_color", "nearest_to_zone"];
 
@@ -24,19 +26,15 @@ const { values: opt } = parseArgs({
 		seeds: { type: "string", default: "5" },
 		model: { type: "string", default: "vllm/Qwen3-8B" },
 		thinking: { type: "string", default: "off" },
-		"max-tool-calls": { type: "string", default: "60" },
+		"max-actions": { type: "string", default: "60" },
 		"timeout-s": { type: "string", default: "600" },
 		out: { type: "string", default: "roboness/results/run.json" },
 	},
 });
 
-const thinkingLevel = opt.thinking as ThinkingLevel;
-const maxToolCalls = Number(opt["max-tool-calls"]);
-const runAgent = await createAgentRunner(
-	join(dirname(new URL(import.meta.url).pathname), "models.json"),
-	opt.model,
-	thinkingLevel,
-);
+const thinking = opt.thinking as ModelThinkingLevel;
+const { models, model } = loadModel(opt.model, join(dirname(new URL(import.meta.url).pathname), "models.json"));
+const runEpisode = createAgent(models, model, thinking);
 
 interface Episode {
 	toolset: ToolSet;
@@ -44,22 +42,22 @@ interface Episode {
 	seed: number;
 }
 
-interface EpisodeResult extends Episode, AgentRun {
+interface EpisodeResult extends Episode, EpisodeRun {
 	instruction: string;
 	success: boolean;
 }
 
-async function runEpisode(sim: SimClient, ep: Episode): Promise<EpisodeResult> {
-	const reset = await sim.post("/reset", { task: ep.task, seed: ep.seed });
-	const run = await runAgent({
-		systemPrompt: systemPrompt(ep.toolset),
-		tools: robotTools(sim, ep.toolset),
-		prompt: reset.instruction,
-		maxToolCalls,
+async function run(sim: HttpEnv, ep: Episode): Promise<EpisodeResult> {
+	const reset = await sim.reset({ task: ep.task, seed: ep.seed }, tabletopTools(ep.toolset));
+	const result = await runEpisode({
+		env: sim,
+		systemPrompt: tabletopPrompt(ep.toolset),
+		instruction: reset.instruction,
+		maxActions: Number(opt["max-actions"]),
 		timeoutMs: Number(opt["timeout-s"]) * 1000,
 	});
-	const { success } = await sim.post("/check");
-	return { ...ep, instruction: reset.instruction, success, ...run };
+	const { success } = await sim.check();
+	return { ...ep, instruction: reset.instruction, success, ...result };
 }
 
 const episodes: Episode[] = [];
@@ -68,29 +66,30 @@ for (const toolset of opt.toolsets.split(",") as ToolSet[])
 		for (let seed = 0; seed < Number(opt.seeds); seed++) episodes.push({ toolset, task, seed });
 
 const results = await runPool(
-	opt.sims.split(",").map((u) => new SimClient(u)),
+	opt.sims.split(",").map((u) => new HttpEnv(u)),
 	episodes,
-	runEpisode,
+	run,
 	(r, done, total) =>
 		console.log(
 			`[${done}/${total}] ${r.toolset.padEnd(9)} ${r.task.padEnd(16)} seed=${r.seed} ` +
-				`${r.success ? "PASS" : "fail"} calls=${r.toolCalls} ${r.stopReason} ${r.seconds.toFixed(0)}s`,
+				`${r.success ? "PASS" : "fail"} actions=${r.actions} ${r.stopReason} ${r.seconds.toFixed(0)}s`,
 		),
 );
 
-const summary: Record<string, Record<string, { pass: number; n: number; calls: number; seconds: number }>> = {};
+const summary: Record<string, Record<string, { pass: number; n: number; actions: number; seconds: number }>> = {};
 for (const r of results) {
 	summary[r.toolset] ??= {};
-	const s = (summary[r.toolset][r.task] ??= { pass: 0, n: 0, calls: 0, seconds: 0 });
+	summary[r.toolset][r.task] ??= { pass: 0, n: 0, actions: 0, seconds: 0 };
+	const s = summary[r.toolset][r.task];
 	s.n++;
 	s.pass += Number(r.success);
-	s.calls += r.toolCalls;
+	s.actions += r.actions;
 	s.seconds += r.seconds;
 }
 mkdirSync(dirname(opt.out), { recursive: true });
 writeFileSync(
 	opt.out,
-	JSON.stringify({ model: opt.model, thinking: thinkingLevel, maxToolCalls, summary, results }, null, 1),
+	JSON.stringify({ model: opt.model, thinking, maxActions: Number(opt["max-actions"]), summary, results }, null, 1),
 );
 for (const [toolset, tasks] of Object.entries(summary)) {
 	const total = Object.values(tasks).reduce((a, s) => ({ pass: a.pass + s.pass, n: a.n + s.n }), { pass: 0, n: 0 });

@@ -75,7 +75,7 @@ class Composer:
 		d.text((20, 16), self.header, font=f_title, fill=FG)
 		d.text((20, 46), self.episode["instruction"], font=f_body, fill=DIM)
 		img.paste(self.sim, (0, 80))
-		d.text((20, 80 + SIM_H + 14), "Roboness (Pi harness) · PyBullet Franka Panda · replay of a recorded run", font=f_small, fill=DIM)
+		d.text((20, 80 + SIM_H + 14), "Roboness · PyBullet Franka Panda · replay of a recorded run", font=f_small, fill=DIM)
 		if self.banner:
 			text, color = self.banner
 			d.rectangle([20, 80 + SIM_H + 40, SIM_W - 20, 80 + SIM_H + 88], fill=PANEL)

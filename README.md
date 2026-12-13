@@ -2,7 +2,19 @@
 
 An agent harness for robotics.
 
-Roboness started as a fork of [earendil-works/pi](https://github.com/earendil-works/pi) (MIT). The Pi packages (`packages/`, `apps/`) are unchanged. Pi's own docs are in [packages/coding-agent/docs](packages/coding-agent/docs). The robotics code lives in [`roboness/`](roboness).
+Roboness started as a fork of [earendil-works/pi](https://github.com/earendil-works/pi) (MIT). It keeps only Pi's model layer (`packages/ai`, plus `packages/schema` and `packages/telemetry`), which talks to any LLM provider or a local OpenAI-compatible server. The rest of Pi was removed. The robotics code lives in [`roboness/`](roboness).
+
+## The loop
+
+[`roboness/harness/loop.ts`](roboness/harness/loop.ts) runs one episode:
+
+1. **Input**: the task, the steps so far (from memory) and the current state.
+2. **Reason + tool**: one model call. The model thinks (if thinking is on) and calls a tool, or calls none when it judges the task done.
+3. **Action**: the tool call's arguments are validated against its schema, then run in the env.
+4. **Eval**: the env is observed again. The next model call sees this new state and decides whether more is needed.
+5. **Memory**: the step is stored as a keyframe (action, result, state after it). Memory is what carries history: each model call is stateless.
+
+The loop stops when the model calls no tool, or at an action cap or timeout. Success is read from env state by the benchmark, never shown to the agent.
 
 ## Demo
 
@@ -16,17 +28,21 @@ Qwen3-8B with thinking on, running inside the Pi harness. It stacks the red bloc
 
 | Path | What |
 |---|---|
-| [`roboness/sim/`](roboness/sim) | PyBullet tabletop with a Franka Panda, 4 cm colored blocks and colored target zones. Includes the task suite, a JSON-over-HTTP sim server, and an oracle check |
-| [`roboness/harness/robot-tools.ts`](roboness/harness/robot-tools.ts) | Robot tools for Pi (`get_scene`, `move_to`, `open_gripper`, `close_gripper`, `pick`, `place`) and the system prompt |
-| [`roboness/harness/agent-run.ts`](roboness/harness/agent-run.ts) | Shared episode runner: one in-memory Pi session per episode with only the given tools, a tool-call cap, a timeout, and per-turn thinking and tool calls recorded |
-| [`roboness/eval/run-eval.ts`](roboness/eval/run-eval.ts) | Tabletop eval runner: success read from sim state |
+| [`roboness/harness/loop.ts`](roboness/harness/loop.ts) | The agent loop above |
+| [`roboness/harness/memory.ts`](roboness/harness/memory.ts) | Keyframe memory and its rendering into the model input |
+| [`roboness/harness/env.ts`](roboness/harness/env.ts) | `Env` interface and the HTTP client for the Python env servers |
+| [`roboness/harness/model.ts`](roboness/harness/model.ts) | Model lookup: local servers from [`models.json`](roboness/eval/models.json), anything else from pi-ai's built-in providers |
+| [`roboness/harness/tabletop.ts`](roboness/harness/tabletop.ts), [`alfworld.ts`](roboness/harness/alfworld.ts) | Tools and system prompts per env |
+| [`roboness/sim/`](roboness/sim) | PyBullet tabletop with a Franka Panda, 4 cm colored blocks and colored target zones. Task suite, sim server, oracle check |
+| [`roboness/eval/run-eval.ts`](roboness/eval/run-eval.ts) | Tabletop eval runner |
 | [`roboness/bench/alfworld/`](roboness/bench/alfworld) | ALFWorld (text) benchmark: game loader with the standard split filters, game server, runner |
 | [`roboness/demo/make_demo.py`](roboness/demo/make_demo.py) | Renders a recorded episode as a video with the model's thinking in a side panel |
-| [`roboness/eval/models.json`](roboness/eval/models.json) | Model config (a local vLLM server; add any Pi provider here) |
-| [`roboness/scripts/`](roboness/scripts) | `setup.sh` (Node 22, vLLM, PyBullet), `serve_model.sh`, `run_eval.sh` |
-| [`roboness/results/`](roboness/results) | Raw results, including a full tool-call trace for every episode |
+| [`roboness/scripts/`](roboness/scripts) | `setup.sh` (Node 22, vLLM, PyBullet, ALFWorld), `serve_model.sh`, `run_eval.sh`, `run_alfworld.sh` |
+| [`roboness/results/`](roboness/results) | Raw results, including every episode's turns and keyframes |
 
 ## Eval: tabletop manipulation with an LLM agent
+
+> The results below were recorded with the previous harness (a full Pi agent session per episode). A rerun on the new loop is in progress and will replace them.
 
 This is a quick custom smoke eval of the harness. It is not a standard benchmark, so the numbers can't be compared with published work.
 
@@ -67,6 +83,8 @@ Raw results, including every episode's tool-call trace, are in [`roboness/result
 
 ## Benchmark: ALFWorld (valid_unseen)
 
+> Recorded with the previous harness; a rerun on the new loop is in progress.
+
 [ALFWorld](https://github.com/alfworld/alfworld) is a standard text benchmark of household tasks for an embodied agent. This run uses the `valid_unseen` split, the same 134 games that published results use. Each game gets a fresh Pi session with two tools: `act(command)` and `list_actions()`. The agent has 50 environment steps (as in ReAct), and success is the game's own `won` flag.
 
 **Setup differences from ReAct:** this run is zero-shot, and `list_actions` lets the model see the valid commands. ReAct put 2 example episodes per task type in the prompt and gave no command list. So compare this score with other zero-shot results that also give a command list, not with ReAct's number.
@@ -91,7 +109,7 @@ Raw results: [`roboness/results/alfworld-valid_unseen_qwen3-8b_thinking-off.json
 
 ```bash
 ROBONESS_HOME=/mnt/scratch/roboness roboness/scripts/setup.sh   # Node 22, vLLM, PyBullet, ALFWorld
-npm ci --ignore-scripts && npm run build                        # build the Pi packages
+npm ci --ignore-scripts && npm run build                        # build pi-ai
 roboness/scripts/serve_model.sh &                               # Qwen3-8B on :8000
 (cd roboness/sim && python oracle_check.py --seeds 5)           # should print oracle: 30/30
 SIMS=8 roboness/scripts/run_eval.sh --toolsets skill,primitive --seeds 5 --thinking off \

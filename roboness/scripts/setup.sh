@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-time setup: Node 22 (for the Pi harness), a vLLM venv (model server), a sim venv (PyBullet).
+# One-time setup: Node 22 (for the harness), a vLLM venv (model server), a sim venv (PyBullet).
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 cd "$ROBONESS_HOME"

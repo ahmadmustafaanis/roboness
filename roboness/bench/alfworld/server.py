@@ -1,7 +1,8 @@
 """JSON-over-HTTP server around one ALFWorld (text) game at a time, for the TypeScript harness.
 
 POST /reset {"split", "index"}  -> {"game", "task_type", "intro"}
-POST /call  {"tool", "args"}    -> act: {"observation", "done", "won", ...}; list_actions: {"actions": [...]}
+POST /observe                   -> {"valid_commands", "steps_left"}
+POST /call  {"tool": "act", "args": {"command"}} -> {"observation", "done", "won", ...}
 POST /check                     -> {"success", "steps"}
 """
 
@@ -26,14 +27,7 @@ def reset(split: str, index: int) -> dict:
 	return {"game": path, "task_type": games.task_type(path), "intro": state["game"].intro()}
 
 
-TOOLS = {
-	"act": lambda a: state["game"].act(str(a["command"])),
-	# Small models tend to call a listed command as if it were a tool name; the usage line counters that.
-	"list_actions": lambda a: {
-		"usage": 'These are not tools. Run one with the act tool: act({"command": "<one of these>"})',
-		"actions": state["game"].admissible(),
-	},
-}
+TOOLS = {"act": lambda a: state["game"].act(str(a["command"]))}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -55,6 +49,9 @@ class Handler(BaseHTTPRequestHandler):
 			with lock:
 				if self.path == "/reset":
 					return self._reply(200, reset(req.get("split", "valid_unseen"), int(req["index"])))
+				if self.path == "/observe":
+					g = state["game"]
+					return self._reply(200, {"valid_commands": g.admissible(), "steps_left": g.max_steps - g.steps})
 				if self.path == "/call":
 					if req["tool"] not in TOOLS:
 						return self._reply(400, {"error": f"unknown tool {req['tool']}"})

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Serve an open-weight model with an OpenAI-compatible API for the Pi harness (see roboness/eval/models.json).
+# Serve an open-weight model with an OpenAI-compatible API for the Roboness loop (see roboness/eval/models.json).
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 MODEL="${MODEL:-Qwen/Qwen3-8B}"

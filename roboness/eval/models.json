@@ -1,11 +1,7 @@
 {
-	"$schema": "https://pi.dev/schemas/models.schema.json",
 	"providers": {
 		"vllm": {
-			"name": "Local vLLM",
 			"baseUrl": "http://127.0.0.1:8000/v1",
-			"api": "openai-completions",
-			"apiKey": "local",
 			"compat": {
 				"thinkingFormat": "qwen-chat-template",
 				"supportsStore": false,
@@ -15,11 +11,9 @@
 			"models": [
 				{
 					"id": "Qwen3-8B",
-					"name": "Qwen3 8B (local)",
 					"reasoning": true,
 					"contextWindow": 32768,
-					"maxTokens": 8192,
-					"cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 }
+					"maxTokens": 8192
 				}
 			]
 		}

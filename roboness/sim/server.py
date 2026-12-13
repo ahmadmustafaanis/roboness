@@ -1,6 +1,7 @@
 """Tiny JSON-over-HTTP server around one Tabletop, so the TypeScript harness can drive the sim.
 
 POST /reset {"task", "seed"}        -> {"instruction", ...}
+POST /observe                       -> the scene (what the agent sees each step)
 POST /call  {"tool", "args"}        -> tool result (JSON)
 POST /check                         -> {"success": bool, "scene": ...}
 """
@@ -50,6 +51,8 @@ class Handler(BaseHTTPRequestHandler):
 				if self.path == "/reset":
 					episode = tasks.setup(env, req["task"], int(req["seed"]))
 					return self._reply(200, episode)
+				if self.path == "/observe":
+					return self._reply(200, env.scene())
 				if self.path == "/call":
 					tool = req["tool"]
 					if tool not in TOOLS:

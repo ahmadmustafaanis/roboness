@@ -43,7 +43,7 @@ for _, rs in cols:
 	total.append(f"**{frac(rs)} ({100 * sum(r['success'] for r in rs) / len(rs):.0f}%)**")
 lines.append("| " + " | ".join(total) + " |")
 for label, key, fmt in (
-	("mean tool calls", "toolCalls", "{:.1f}"),
+	("mean actions", "actions", "{:.1f}"),
 	("mean seconds / episode", "seconds", "{:.0f}"),
 	("mean output tokens", "outputTokens", "{:.0f}"),
 ):
@@ -51,6 +51,6 @@ for label, key, fmt in (
 	lines.append("| " + " | ".join(row) + " |")
 stops = ["stopped by limit"] + ([""] if oracle else [])
 for _, rs in cols:
-	stops.append(str(sum(r["stopReason"] != "finished" for r in rs)))
+	stops.append(str(sum(r["stopReason"] != "done" for r in rs)))
 lines.append("| " + " | ".join(stops) + " |")
 print("\n".join(lines))
