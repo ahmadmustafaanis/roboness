@@ -2,8 +2,6 @@
 
 An agent harness for robotics.
 
-Roboness started as a fork of [earendil-works/pi](https://github.com/earendil-works/pi) (MIT). It keeps only Pi's model layer (`packages/ai`, plus `packages/schema` and `packages/telemetry`), which talks to any LLM provider or a local OpenAI-compatible server. The rest of Pi was removed. The robotics code lives in [`roboness/`](roboness).
-
 ## The loop
 
 [`roboness/harness/loop.ts`](roboness/harness/loop.ts) runs one episode:
@@ -124,3 +122,7 @@ ENVS=8 roboness/scripts/run_alfworld.sh --split valid_unseen --thinking off \
 python roboness/demo/make_demo.py roboness/results/demo_episode_stack_two_primitive_thinking.json \
   --mp4 demo.mp4 --gif demo.gif --gif-width 720 --gif-fps 8
 ```
+
+## Thanks
+
+Roboness started from [Pi](https://github.com/earendil-works/pi) by Earendil (MIT). Its model layer (`packages/ai`, with `packages/schema` and `packages/telemetry`) is what Roboness uses to talk to any LLM provider or a local OpenAI-compatible server.
