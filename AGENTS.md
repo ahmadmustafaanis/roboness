@@ -47,3 +47,4 @@
 - Only commit files you changed. Stage explicit paths; never `git add -A` / `git add .`.
 - Never run `git reset --hard`, `git checkout .`, `git clean -fd`, `git stash`, `git commit --no-verify`. Never force push.
 - Message format: `{feat,fix,docs}[(scope)]: <message>`.
+- Never add Claude or AI attribution to commits or PRs: no `Co-Authored-By: Claude` trailer, no "Generated with Claude Code" line. `.claude/settings.json` turns Claude Code's attribution off.
