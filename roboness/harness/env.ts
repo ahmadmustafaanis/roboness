@@ -46,7 +46,7 @@ export class HttpEnv implements Env {
 		return this.post("/check");
 	}
 
-	private async post(path: string, body: JsonObject = {}): Promise<any> {
+	protected async post(path: string, body: JsonObject = {}): Promise<any> {
 		const res = await fetch(`${this.url}${path}`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },

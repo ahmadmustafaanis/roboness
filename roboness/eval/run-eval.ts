@@ -11,10 +11,10 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import { HttpEnv, runPool } from "../harness/env.ts";
+import { type HttpEnv, runPool } from "../harness/env.ts";
 import { createAgent, type EpisodeRun } from "../harness/loop.ts";
 import { loadModel } from "../harness/model.ts";
-import { type ToolSet, tabletopPrompt, tabletopTools } from "../harness/tabletop.ts";
+import { TabletopEnv, type ToolSet, tabletopPrompt, tabletopTools } from "../harness/tabletop.ts";
 
 const TASKS = ["lift", "place_in_zone", "stack_two", "stack_three", "sort_by_color", "nearest_to_zone"];
 
@@ -48,7 +48,9 @@ interface EpisodeResult extends Episode, EpisodeRun {
 }
 
 async function run(sim: HttpEnv, ep: Episode): Promise<EpisodeResult> {
-	const reset = await sim.reset({ task: ep.task, seed: ep.seed }, tabletopTools(ep.toolset));
+	const tools = tabletopTools(ep.toolset);
+	// The tool names tell the sim which base tools the agent's runtime tools may call.
+	const reset = await sim.reset({ task: ep.task, seed: ep.seed, tools: tools.map((t) => t.name) }, tools);
 	const result = await runEpisode({
 		env: sim,
 		systemPrompt: tabletopPrompt(ep.toolset),
@@ -66,7 +68,7 @@ for (const toolset of opt.toolsets.split(",") as ToolSet[])
 		for (let seed = 0; seed < Number(opt.seeds); seed++) episodes.push({ toolset, task, seed });
 
 const results = await runPool(
-	opt.sims.split(",").map((u) => new HttpEnv(u)),
+	opt.sims.split(",").map((u) => new TabletopEnv(u)),
 	episodes,
 	run,
 	(r, done, total) =>

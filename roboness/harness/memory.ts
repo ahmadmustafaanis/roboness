@@ -22,7 +22,8 @@ export class Memory {
 		if (this.keyframes.length === 0) return "(no steps yet)";
 		const shown = this.keyframes.slice(-limit);
 		const skipped = this.keyframes.length - shown.length;
-		const lines = shown.map((k) => `${k.step}. ${k.action} -> ${clip(k.result, 300)}`);
+		// Actions are clipped too: a define_tool action carries the whole tool body, which the tool's description repeats.
+		const lines = shown.map((k) => `${k.step}. ${clip(k.action, 300)} -> ${clip(k.result, 300)}`);
 		return (skipped > 0 ? [`(${skipped} earlier steps not shown)`, ...lines] : lines).join("\n");
 	}
 }

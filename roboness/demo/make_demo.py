@@ -21,7 +21,7 @@ import pybullet as p
 from PIL import Image, ImageDraw, ImageFont
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "sim"))
-import server  # noqa: E402  (sim server module: env + TOOLS)
+import server  # noqa: E402  (sim server module: env, reset, call)
 import tasks  # noqa: E402
 
 W, H = 1280, 720
@@ -118,7 +118,7 @@ class Composer:
 
 def build(episode: dict) -> Composer:
 	env = server.env
-	ep = tasks.setup(env, episode["task"], episode["seed"])
+	ep = server.reset(episode["task"], episode["seed"])
 	header = f"{episode['task']} · {episode['toolset']} tools · {episode.get('model', 'Qwen3-8B')} · thinking {episode.get('thinking', '')}"
 	c = Composer(episode, header)
 
@@ -145,7 +145,10 @@ def build(episode: dict) -> Composer:
 			c.result = "running..."
 			c.frame(int(0.3 * FPS))
 			env.on_step = on_step
-			out = server.TOOLS[call["name"]](call["args"] or {}) if call["name"] in server.TOOLS else {"error": "unknown tool"}
+			try:
+				out = server.call(call["name"], call["args"] or {})
+			except (KeyError, ValueError, TypeError) as e:
+				out = {"error": f"{type(e).__name__}: {e}"}
 			env.on_step = None
 			c.result = json.dumps(out)
 			c.sim = render_sim()

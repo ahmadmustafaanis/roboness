@@ -14,9 +14,33 @@ An agent harness for robotics.
 
 The loop stops when the model calls no tool, or at an action cap or timeout. Success is read from env state by the benchmark, never shown to the agent.
 
+## Tools
+
+The tabletop env offers one of two fixed tool sets. The scene is not a tool: the loop gives it to the model every step.
+
+| tool set | tools |
+|---|---|
+| `skill` | `pick(block)`, `place(x, y \| on)`, `define_tool` |
+| `primitive` | `move_to(x, y, z)`, `open_gripper()`, `close_gripper()`, `define_tool` |
+
+`define_tool(name, description, params, code)` lets the model write a new tool in Python while the episode runs. The `code` is a function body. It can call the set's base tools, `get_scene()` and tools it defined earlier, each as a Python function. From the next step on, the new tool is offered like any other tool, and each call to it counts as one action. Example, with `primitive` tools:
+
+```python
+# define_tool(name="grasp", params={"block": "string"}, code=...)
+x, y, z = get_scene()["blocks"][block]
+open_gripper()
+move_to(x, y, 0.15)
+move_to(x, y, z)
+r = close_gripper()
+move_to(x, y, 0.15)
+return r
+```
+
+The code runs in the sim server ([`codetools.py`](roboness/sim/codetools.py)). It can't use imports or names that start with `_` (a bare `_` is fine), so it can't reach the simulator object and move a block directly. One call may run at most 100,000 lines and 200 base tool calls. These limits protect the benchmark; they don't make it safe to run untrusted code. Defined tools last until the episode ends.
+
 ## Demo
 
-Qwen3-8B with thinking on, running inside the Pi harness. It stacks the red block on the blue block using only the primitive tools (`move_to`, `open_gripper`, `close_gripper`, `get_scene`). The side panel shows the model's reasoning for each turn, the tool call it made, and the result the sim returned.
+Qwen3-8B with thinking on, running inside the Pi harness. It stacks the red block on the blue block using only primitive tools (`move_to`, `open_gripper`, `close_gripper`, and `get_scene`, which was a tool when this was recorded). The side panel shows the model's reasoning for each turn, the tool call it made, and the result the sim returned.
 
 ![Demo: stack_two with primitive tools, model thinking in the side panel](roboness/demo/media/stack_two_primitive_thinking.gif)
 
@@ -34,8 +58,8 @@ Magenta dashed lines are imports; dotted ones are the HTTP calls from the harnes
 | [`roboness/harness/memory.ts`](roboness/harness/memory.ts) | Keyframe memory and its rendering into the model input |
 | [`roboness/harness/env.ts`](roboness/harness/env.ts) | `Env` interface and the HTTP client for the Python env servers |
 | [`roboness/harness/model.ts`](roboness/harness/model.ts) | Model lookup: local servers from [`models.json`](roboness/eval/models.json), anything else from pi-ai's built-in providers |
-| [`roboness/harness/tabletop.ts`](roboness/harness/tabletop.ts), [`alfworld.ts`](roboness/harness/alfworld.ts) | Tools and system prompts per env |
-| [`roboness/sim/`](roboness/sim) | PyBullet tabletop with a Franka Panda, 4 cm colored blocks and colored target zones. Task suite, sim server, oracle check |
+| [`roboness/harness/tabletop.ts`](roboness/harness/tabletop.ts), [`alfworld.ts`](roboness/harness/alfworld.ts) | Tools and system prompts per env; `define_tool` and the env client that offers the new tools |
+| [`roboness/sim/`](roboness/sim) | PyBullet tabletop with a Franka Panda, 4 cm colored blocks and colored target zones. Task suite, sim server, runtime tools ([`codetools.py`](roboness/sim/codetools.py)), oracle check |
 | [`roboness/eval/run-eval.ts`](roboness/eval/run-eval.ts) | Tabletop eval runner |
 | [`roboness/bench/alfworld/`](roboness/bench/alfworld) | ALFWorld (text) benchmark: game loader with the standard split filters, game server, runner |
 | [`roboness/demo/make_demo.py`](roboness/demo/make_demo.py) | Renders a recorded episode as a video with the model's thinking in a side panel |
@@ -52,7 +76,7 @@ This is a quick custom smoke eval of the harness. It is not a standard benchmark
 - **Tasks:** 6 tasks × 5 seeds (the seed randomizes the layout). Success is read from the sim's physics state after it settles, never from what the model says.
 - **Model:** Qwen3-8B (bf16), served by vLLM 0.34 on one RTX A6000.
 - **Harness:** Pi's agent loop through its SDK, with Pi's coding tools turned off and only the robot tools enabled. One fresh session per episode. An episode stops at 60 tool calls or after 10 minutes.
-- **Tool levels:**
+- **Tool levels** (as recorded; the current sets are under [Tools](#tools)):
   - `skill`: `get_scene`, `pick(block)`, `place(x, y | on)`. Motion is scripted; the model decides what goes where.
   - `primitive`: `get_scene`, `move_to(x, y, z)`, `open_gripper`, `close_gripper`. The model plans every motion.
 - **Oracle:** a scripted policy that uses the skill API. It solves every task and seed, so every agent failure is a real failure.
