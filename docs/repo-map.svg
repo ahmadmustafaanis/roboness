@@ -116,7 +116,7 @@
 <circle cx="859.2" cy="796.0" r="4.7" fill="#d6127e" stroke="#fbfbf2" stroke-width="2"/>
 <circle cx="956.6" cy="647.7" r="4.8" fill="#d6127e" stroke="#fbfbf2" stroke-width="2"/>
 <circle cx="976.7" cy="700.1" r="5.4" fill="#d6127e" stroke="#fbfbf2" stroke-width="2"/>
-<circle cx="989.7" cy="754.7" r="5.8" fill="#d6127e" stroke="#fbfbf2" stroke-width="2"/>
+<circle cx="989.7" cy="754.7" r="5.9" fill="#d6127e" stroke="#fbfbf2" stroke-width="2"/>
 <circle cx="995.4" cy="810.5" r="5.2" fill="#d6127e" stroke="#fbfbf2" stroke-width="2"/>
 <circle cx="993.5" cy="866.6" r="5.1" fill="#d6127e" stroke="#fbfbf2" stroke-width="2"/>
 <circle cx="984.2" cy="921.9" r="5.9" fill="#d6127e" stroke="#fbfbf2" stroke-width="2"/>
@@ -177,7 +177,7 @@
 <text x="859.2" y="784.3" text-anchor="middle" font-size="16" font-weight="700">harness/</text>
 <text transform="translate(956.6,647.7) rotate(-24.9)" x="10.8" y="5" text-anchor="start" font-size="15">alfworld.ts</text>
 <text transform="translate(976.7,700.1) rotate(-17.2)" x="11.4" y="5" text-anchor="start" font-size="15">env.ts</text>
-<text transform="translate(989.7,754.7) rotate(-9.6)" x="11.8" y="5" text-anchor="start" font-size="15">loop.ts</text>
+<text transform="translate(989.7,754.7) rotate(-9.6)" x="11.9" y="5" text-anchor="start" font-size="15">loop.ts</text>
 <text transform="translate(995.4,810.5) rotate(-1.9)" x="11.2" y="5" text-anchor="start" font-size="15">memory.ts</text>
 <text transform="translate(993.5,866.6) rotate(5.7)" x="11.1" y="5" text-anchor="start" font-size="15">model.ts</text>
 <text transform="translate(984.2,921.9) rotate(13.4)" x="11.9" y="5" text-anchor="start" font-size="15">tabletop.ts</text>

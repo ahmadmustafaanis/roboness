@@ -31,7 +31,7 @@ export interface Turn {
 }
 
 export interface EpisodeRun {
-	/** done: the model looked at the state and stopped calling tools. stuck: it kept repeating one action. */
+	/** done: the model replied without a tool call twice in a row. stuck: it kept repeating one action. */
 	stopReason: "done" | "stuck" | "action_limit" | "timeout" | "token_limit" | "error";
 	error?: string;
 	actions: number;
@@ -69,13 +69,17 @@ export function createAgent(models: Models, model: Model<Api>, thinking: ModelTh
 
 		// 1. Input: the task, what has happened so far, and the current state.
 		let state = await env.observe();
+		// The model's reply when it called no tool. It is asked once to confirm, because it may only be describing a next step.
+		let closing: string | undefined;
 		for (;;) {
 			// 2. Reason + tool: one stateless model call; memory carries the history.
 			const reply = await models.completeSimple(
 				model,
 				{
 					systemPrompt: spec.systemPrompt,
-					messages: [{ role: "user", content: input(spec.instruction, memory, state), timestamp: Date.now() }],
+					messages: [
+						{ role: "user", content: input(spec.instruction, memory, state, closing), timestamp: Date.now() },
+					],
 					tools: env.tools,
 				},
 				{ reasoning: thinking === "off" ? undefined : thinking, signal },
@@ -93,8 +97,12 @@ export function createAgent(models: Models, model: Model<Api>, thinking: ModelTh
 			if (reply.stopReason === "error") return finish("error", reply.errorMessage);
 			if (calls.length === 0) {
 				run.finalText = text.slice(0, 500);
-				return finish(reply.stopReason === "length" ? "token_limit" : "done");
+				if (reply.stopReason === "length") return finish("token_limit");
+				if (closing !== undefined) return finish("done");
+				closing = run.finalText;
+				continue;
 			}
+			closing = undefined;
 
 			for (const call of calls) {
 				if (run.actions >= spec.maxActions) return finish("action_limit");
@@ -120,7 +128,7 @@ export function createAgent(models: Models, model: Model<Api>, thinking: ModelTh
 	};
 }
 
-function input(instruction: string, memory: Memory, state: string): string {
+function input(instruction: string, memory: Memory, state: string, closing: string | undefined): string {
 	const repeats = memory.repeats();
 	return [
 		`Task: ${instruction}`,
@@ -129,6 +137,8 @@ function input(instruction: string, memory: Memory, state: string): string {
 		...(repeats > 1
 			? [`Your last action gave the same result ${repeats} times in a row. Do something different, or stop.`]
 			: []),
-		"First check the current state against the task. If any part is not done yet, call a tool for the next action; do not just describe it, because a reply without a tool call ends the episode. If everything is already done, call no tool and reply with a one-line summary.",
+		closing === undefined
+			? "First check the current state against the task. If the task is already complete, call no tool and reply with a one-line summary. Otherwise call a tool for the next action."
+			: `You just replied without calling a tool: "${closing}"\nIf anything is still left to do, call a tool for it now. If the task is complete, call no tool and repeat the summary.`,
 	].join("\n\n");
 }

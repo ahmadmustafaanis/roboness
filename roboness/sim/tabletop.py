@@ -253,11 +253,15 @@ class Tabletop:
 
 	def place(self, x: float, y: float, on: str | None = None) -> dict:
 		if self.held is None:
-			return {"ok": False, "error": "not holding anything"}
+			return {"ok": False, "error": "not holding anything; pick a block first"}
 		z = HALF + 0.005
 		if on is not None:
-			if on not in self.blocks or on == self.held:
-				return {"ok": False, "error": f"cannot place on {on!r}"}
+			if on == self.held:
+				return {"ok": False, "error": f"{on} is the block you are holding; put it on the table with x and y, or on another block"}
+			if on in self.zones:
+				return {"ok": False, "error": f"{on} is a zone, not a block; give its center as x and y instead of on"}
+			if on not in self.blocks:
+				return {"ok": False, "error": f"unknown block {on!r}"}
 			x, y, top = self.block_pos(on)
 			z = top + BLOCK + 0.005
 		yaw = self._clear_yaw(x, y, {self.held} | ({on} if on else set()))

@@ -21,7 +21,7 @@ DESC = {
 	"root": "An agent harness for robotics, built on Pi's model layer (pi-ai).",
 	"roboness": "The robotics harness: agent loop, envs, benchmarks and evals. New work goes here.",
 	"roboness/harness": "The agent loop and what it plugs into: memory, envs, model lookup, tools per env.",
-	"roboness/harness/loop.ts": "One episode: input, reason + tool call, action, observe the new state, store a keyframe. Stops when the model calls no tool, when it is stuck repeating one action, or at an action cap or timeout.",
+	"roboness/harness/loop.ts": "One episode: input, reason + tool call, action, observe the new state, store a keyframe. Stops when the model confirms it is done, when it is stuck repeating one action, or at an action cap or timeout.",
 	"roboness/harness/memory.ts": "Keyframe memory (action, result, state after it) and its rendering into the model input. Each model call is stateless; memory carries the history.",
 	"roboness/harness/env.ts": "The Env interface (tools, observe, act) and the HTTP client for the Python env servers, plus a worker pool.",
 	"roboness/harness/model.ts": "Model lookup: local OpenAI-compatible servers from models.json, anything else from pi-ai's built-in providers.",

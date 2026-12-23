@@ -12,7 +12,7 @@ An agent harness for robotics.
 4. **Eval**: the env is observed again. The next model call sees this new state and decides whether more is needed.
 5. **Memory**: the step is stored as a keyframe (action, result, state after it). Memory is what carries history: each model call is stateless.
 
-The loop stops when the model calls no tool, when it gets the same result from the same action 8 times in a row, or at an action cap or timeout. Success is read from env state by the benchmark, never shown to the agent.
+The loop stops when the model calls no tool twice in a row (after the first time it is asked to confirm), when it gets the same result from the same action 8 times in a row, or at an action cap or timeout. Success is read from env state by the benchmark, never shown to the agent.
 
 ## Tools
 
