@@ -2,7 +2,7 @@
 
 POST /reset {"task", "seed", "tools"?} -> {"instruction", ...}; "tools" names the base tools the agent was given
 POST /observe                         -> the scene (what the agent sees each step)
-POST /call  {"tool", "args"}          -> tool result (JSON); "define_tool" adds a Python tool (see codetools.py)
+POST /call  {"tool", "args"}          -> tool result (JSON); "run_python" and functions it defined: codetools.py
 POST /check                           -> {"success": bool, "scene": ...}
 """
 
@@ -21,32 +21,45 @@ env = Tabletop()
 lock = Lock()
 episode: dict = {}
 
-# The robot's actions as Python functions: /call runs them by name, and runtime tools call them directly.
+
+# The robot's actions. /call runs them by name, and the agent's Python calls them as functions, so their parameter names
+# match the tool schemas in roboness/harness/tabletop.ts.
+def move_to(x, y, z):
+	return env.move_to(float(x), float(y), float(z))
+
+
+def pick(block):
+	return env.pick(str(block))
+
+
+def place(x=0, y=0, on=None):
+	return env.place(float(x), float(y), on=on or None)
+
+
 ACTIONS = {
-	"get_scene": lambda: env.scene(),
-	"move_to": lambda x, y, z: env.move_to(float(x), float(y), float(z)),
-	"open_gripper": lambda: env.open_gripper(),
-	"close_gripper": lambda: env.close_gripper(),
-	"pick": lambda block: env.pick(str(block)),
-	"place": lambda x=0, y=0, on=None: env.place(float(x), float(y), on=on or None),
+	"get_scene": env.scene,
+	"move_to": move_to,
+	"open_gripper": env.open_gripper,
+	"close_gripper": env.close_gripper,
+	"pick": pick,
+	"place": place,
 }
 code_tools = CodeTools({})
 
 
 def reset(task: str, seed: int, tools: list[str] | None = None) -> dict:
-	"""Start an episode. Runtime tools can call get_scene and the named base tools (all of them when None)."""
+	"""Start an episode. The agent's Python can call get_scene and the named base tools (all of them when None)."""
 	global episode, code_tools
 	episode = tasks.setup(env, task, seed)
-	allowed = ACTIONS if tools is None else {n: ACTIONS[n] for n in ["get_scene", *tools] if n in ACTIONS}
-	code_tools = CodeTools(allowed)
+	code_tools = CodeTools({n: f for n, f in ACTIONS.items() if tools is None or n == "get_scene" or n in tools})
 	return episode
 
 
 def call(tool: str, args: dict):
-	if tool == "define_tool":
-		return code_tools.define(str(args["name"]), dict(args.get("params") or {}), str(args["code"]))
-	if code_tools.has(tool):
-		return code_tools.call(tool, args)
+	if tool == "run_python":
+		return {**code_tools.run(str(args["code"])), "functions": code_tools.functions}
+	if tool in code_tools.functions:
+		return {**code_tools.call(tool, args), "functions": code_tools.functions}
 	if tool in ACTIONS:
 		return ACTIONS[tool](**args)
 	raise ValueError(f"unknown tool {tool}")
@@ -57,7 +70,7 @@ class Handler(BaseHTTPRequestHandler):
 		pass
 
 	def _reply(self, code: int, body) -> None:
-		data = json.dumps(body, default=str).encode()  # default: values runtime tools return, e.g. numpy floats
+		data = json.dumps(body).encode()
 		self.send_response(code)
 		self.send_header("Content-Type", "application/json")
 		self.send_header("Content-Length", str(len(data)))

@@ -12,31 +12,34 @@ An agent harness for robotics.
 4. **Eval**: the env is observed again. The next model call sees this new state and decides whether more is needed.
 5. **Memory**: the step is stored as a keyframe (action, result, state after it). Memory is what carries history: each model call is stateless.
 
-The loop stops when the model calls no tool, or at an action cap or timeout. Success is read from env state by the benchmark, never shown to the agent.
+The loop stops when the model calls no tool, when it gets the same result from the same action 8 times in a row, or at an action cap or timeout. Success is read from env state by the benchmark, never shown to the agent.
 
 ## Tools
 
-The tabletop env offers one of two fixed tool sets. The scene is not a tool: the loop gives it to the model every step.
+The tabletop env offers one of two fixed tool sets, plus `run_python`. The scene is not a tool: the loop gives it to the model every step.
 
 | tool set | tools |
 |---|---|
-| `skill` | `pick(block)`, `place(x, y \| on)`, `define_tool` |
-| `primitive` | `move_to(x, y, z)`, `open_gripper()`, `close_gripper()`, `define_tool` |
+| `skill` | `pick(block)`, `place(x, y \| on)`, `run_python(code)` |
+| `primitive` | `move_to(x, y, z)`, `open_gripper()`, `close_gripper()`, `run_python(code)` |
 
-`define_tool(name, description, params, code)` lets the model write a new tool in Python while the episode runs. The `code` is a function body. It can call the set's base tools, `get_scene()` and tools it defined earlier, each as a Python function. From the next step on, the new tool is offered like any other tool, and each call to it counts as one action. Example, with `primitive` tools:
+`run_python` runs a Python program on the robot at once. The set's tools and `get_scene()` are functions in it. Functions the program defines stay for the rest of the episode: later programs can use them, and each one is also offered as a tool of its own. So a `def` is how the model makes itself a new tool. Example, with `primitive` tools:
 
 ```python
-# define_tool(name="grasp", params={"block": "string"}, code=...)
-x, y, z = get_scene()["blocks"][block]
-open_gripper()
-move_to(x, y, 0.15)
-move_to(x, y, z)
-r = close_gripper()
-move_to(x, y, 0.15)
-return r
+def grasp(block):
+    x, y, z = get_scene()["blocks"][block]
+    open_gripper()
+    move_to(x, y, 0.15)
+    move_to(x, y, z)
+    close_gripper()
+    return move_to(x, y, 0.15)
+
+print(grasp("red_block"))
 ```
 
-The code runs in the sim server ([`codetools.py`](roboness/sim/codetools.py)). It can't use imports or names that start with `_` (a bare `_` is fine), so it can't reach the simulator object and move a block directly. One call may run at most 100,000 lines and 200 base tool calls. These limits protect the benchmark; they don't make it safe to run untrusted code. Defined tools last until the episode ends.
+The model gets back the robot actions that ran, the printed output, and the error with its line number. A function it defined is offered with its source as the description. One program, or one call of such a function, counts as one action. Turn the tool off with `--no-code`.
+
+The code runs in the sim server ([`codetools.py`](roboness/sim/codetools.py)). It can import only `math`, and it can't use names or attributes that lead to interpreter internals, so it acts on the scene only through the robot's actions. One program may run at most 100,000 loop iterations and function calls, and 100 robot actions. This guards the benchmark against a model's mistakes and shortcuts. It is not a sandbox for hostile code.
 
 ## Demo
 
@@ -58,8 +61,8 @@ Magenta dashed lines are imports; dotted ones are the HTTP calls from the harnes
 | [`roboness/harness/memory.ts`](roboness/harness/memory.ts) | Keyframe memory and its rendering into the model input |
 | [`roboness/harness/env.ts`](roboness/harness/env.ts) | `Env` interface and the HTTP client for the Python env servers |
 | [`roboness/harness/model.ts`](roboness/harness/model.ts) | Model lookup: local servers from [`models.json`](roboness/eval/models.json), anything else from pi-ai's built-in providers |
-| [`roboness/harness/tabletop.ts`](roboness/harness/tabletop.ts), [`alfworld.ts`](roboness/harness/alfworld.ts) | Tools and system prompts per env; `define_tool` and the env client that offers the new tools |
-| [`roboness/sim/`](roboness/sim) | PyBullet tabletop with a Franka Panda, 4 cm colored blocks and colored target zones. Task suite, sim server, runtime tools ([`codetools.py`](roboness/sim/codetools.py)), oracle check |
+| [`roboness/harness/tabletop.ts`](roboness/harness/tabletop.ts), [`alfworld.ts`](roboness/harness/alfworld.ts) | Tools and system prompts per env |
+| [`roboness/sim/`](roboness/sim) | PyBullet tabletop with a Franka Panda, 4 cm colored blocks and colored target zones. Task suite, sim server, the agent's Python session ([`codetools.py`](roboness/sim/codetools.py)), oracle check |
 | [`roboness/eval/run-eval.ts`](roboness/eval/run-eval.ts) | Tabletop eval runner |
 | [`roboness/bench/alfworld/`](roboness/bench/alfworld) | ALFWorld (text) benchmark: game loader with the standard split filters, game server, runner |
 | [`roboness/demo/make_demo.py`](roboness/demo/make_demo.py) | Renders a recorded episode as a video with the model's thinking in a side panel |

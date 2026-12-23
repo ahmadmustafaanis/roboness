@@ -11,6 +11,9 @@ import {
 import type { Env } from "./env.ts";
 import { type Keyframe, Memory } from "./memory.ts";
 
+/** The same action with the same result this many times in a row ends the episode: the model is stuck. */
+const MAX_REPEATS = 8;
+
 export interface EpisodeSpec {
 	env: Env;
 	systemPrompt: string;
@@ -28,8 +31,8 @@ export interface Turn {
 }
 
 export interface EpisodeRun {
-	/** done: the model looked at the state and stopped calling tools. */
-	stopReason: "done" | "action_limit" | "timeout" | "token_limit" | "error";
+	/** done: the model looked at the state and stopped calling tools. stuck: it kept repeating one action. */
+	stopReason: "done" | "stuck" | "action_limit" | "timeout" | "token_limit" | "error";
 	error?: string;
 	actions: number;
 	inputTokens: number;
@@ -111,16 +114,21 @@ export function createAgent(models: Models, model: Model<Api>, thinking: ModelTh
 					result,
 					state,
 				});
+				if (memory.repeats() >= MAX_REPEATS) return finish("stuck");
 			}
 		}
 	};
 }
 
 function input(instruction: string, memory: Memory, state: string): string {
+	const repeats = memory.repeats();
 	return [
 		`Task: ${instruction}`,
 		`Steps so far:\n${memory.render()}`,
 		`Current state:\n${state}`,
-		"Call a tool for the next action. If the task is complete, reply with a one-line summary and call no tool.",
+		...(repeats > 1
+			? [`Your last action gave the same result ${repeats} times in a row. Do something different, or stop.`]
+			: []),
+		"First check the current state against the task. If any part is not done yet, call a tool for the next action; do not just describe it, because a reply without a tool call ends the episode. If everything is already done, call no tool and reply with a one-line summary.",
 	].join("\n\n");
 }

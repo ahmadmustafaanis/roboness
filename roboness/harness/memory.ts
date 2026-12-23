@@ -17,15 +17,42 @@ export class Memory {
 		this.keyframes.push(frame);
 	}
 
-	/** The last `limit` steps as one line each, oldest first; the current state is given separately. */
+	/** How many times in a row the latest action came back with the same result. */
+	repeats(): number {
+		const last = this.keyframes.at(-1);
+		if (last === undefined) return 0;
+		const other = this.keyframes.findLastIndex((k) => !sameStep(k, last));
+		return this.keyframes.length - 1 - other;
+	}
+
+	/**
+	 * The last `limit` steps, oldest first; the current state is given separately. Repeats of a step share one line. The
+	 * latest step is shown almost whole, because the model needs its code and error to fix a failed program.
+	 */
 	render(limit = 40): string {
 		if (this.keyframes.length === 0) return "(no steps yet)";
 		const shown = this.keyframes.slice(-limit);
 		const skipped = this.keyframes.length - shown.length;
-		// Actions are clipped too: a define_tool action carries the whole tool body, which the tool's description repeats.
-		const lines = shown.map((k) => `${k.step}. ${clip(k.action, 300)} -> ${clip(k.result, 300)}`);
-		return (skipped > 0 ? [`(${skipped} earlier steps not shown)`, ...lines] : lines).join("\n");
+		const lines = skipped > 0 ? [`(${skipped} earlier steps not shown)`] : [];
+		for (let i = 0; i < shown.length; ) {
+			let end = i;
+			while (end + 1 < shown.length && sameStep(shown[i], shown[end + 1])) end++;
+			const max = end === shown.length - 1 ? 2000 : 300;
+			const k = shown[i];
+			const line = `${clip(k.action, max)} -> ${clip(k.result, max)}`;
+			lines.push(
+				end === i
+					? `${k.step}. ${line}`
+					: `${k.step}-${shown[end].step}. ${line} (${end - i + 1} times, same result each time)`,
+			);
+			i = end + 1;
+		}
+		return lines.join("\n");
 	}
+}
+
+function sameStep(a: Keyframe, b: Keyframe): boolean {
+	return a.action === b.action && a.result === b.result;
 }
 
 function clip(text: string, max: number): string {

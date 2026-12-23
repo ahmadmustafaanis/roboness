@@ -26,6 +26,7 @@ const { values: opt } = parseArgs({
 		seeds: { type: "string", default: "5" },
 		model: { type: "string", default: "vllm/Qwen3-8B" },
 		thinking: { type: "string", default: "off" },
+		"no-code": { type: "boolean", default: false }, // do not offer run_python
 		"max-actions": { type: "string", default: "60" },
 		"timeout-s": { type: "string", default: "600" },
 		out: { type: "string", default: "roboness/results/run.json" },
@@ -48,9 +49,7 @@ interface EpisodeResult extends Episode, EpisodeRun {
 }
 
 async function run(sim: HttpEnv, ep: Episode): Promise<EpisodeResult> {
-	const tools = tabletopTools(ep.toolset);
-	// The tool names tell the sim which base tools the agent's runtime tools may call.
-	const reset = await sim.reset({ task: ep.task, seed: ep.seed, tools: tools.map((t) => t.name) }, tools);
+	const reset = await sim.reset({ task: ep.task, seed: ep.seed }, tabletopTools(ep.toolset, !opt["no-code"]));
 	const result = await runEpisode({
 		env: sim,
 		systemPrompt: tabletopPrompt(ep.toolset),
@@ -91,7 +90,11 @@ for (const r of results) {
 mkdirSync(dirname(opt.out), { recursive: true });
 writeFileSync(
 	opt.out,
-	JSON.stringify({ model: opt.model, thinking, maxActions: Number(opt["max-actions"]), summary, results }, null, 1),
+	JSON.stringify(
+		{ model: opt.model, thinking, code: !opt["no-code"], maxActions: Number(opt["max-actions"]), summary, results },
+		null,
+		1,
+	),
 );
 for (const [toolset, tasks] of Object.entries(summary)) {
 	const total = Object.values(tasks).reduce((a, s) => ({ pass: a.pass + s.pass, n: a.n + s.n }), { pass: 0, n: 0 });

@@ -1,11 +1,12 @@
-"""Tools the agent writes at runtime: Python code built on the episode's base tools.
+"""Python the agent writes at runtime, run at once against the episode's base tools.
 
-define() turns a name, typed parameters and a function body into a tool that later calls can run by name.
-The code sees only its parameters, the episode's base tools as functions (each returns a dict), tools defined
-earlier in the episode, the math module and a few builtins. Imports and names or attributes starting with "_"
-(other than a bare _) are rejected, so the code cannot reach the simulator object (for example to move a block
-directly) and success stays earned through the robot's actions. This guards the benchmark; it is not a sandbox for
-hostile code.
+run() executes a program. The base tools are functions in it, and the functions and variables it defines stay for
+later programs of the episode. The harness also offers each function as a tool of its own. The reply says what the robot did,
+what was printed and where the code failed.
+
+The code gets math, a few builtins and nothing else. Names and attributes that lead to interpreter internals are
+rejected, so code acts on the scene only through the robot's actions. This keeps the benchmark honest against a model's
+mistakes and shortcuts; it is not a sandbox for hostile code.
 """
 
 from __future__ import annotations
@@ -13,134 +14,181 @@ from __future__ import annotations
 import ast
 import builtins
 import dis
-import keyword
 import math
-import re
-import sys
 import textwrap
 import traceback
 from types import CodeType
 from typing import Any, Callable
 
-NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
-TYPES: dict[str, Callable[[Any], Any]] = {"number": float, "string": str}
-MAX_LINES = 100_000  # Python lines one tool call may run
-MAX_BASE_CALLS = 200  # base tool calls one tool call may make
+SOURCE = "<agent code>"
+MAX_TICKS = 100_000  # loop iterations and function calls one program may make
+MAX_ACTIONS = 100  # base tool calls one program may make
+SHOWN_ACTIONS = 12  # most recent base tool calls listed in the reply
+MAX_PRINTED = 1500  # characters of printed output in the reply
+INTERNALS = ("_", "gi_", "cr_", "ag_", "f_", "tb_", "co_")  # attributes that lead to frames and globals
 SAFE_BUILTINS = {
 	n: getattr(builtins, n)
 	for n in (
 		"abs", "all", "any", "bool", "dict", "enumerate", "filter", "float", "int", "isinstance", "len", "list", "map",
-		"max", "min", "range", "reversed", "round", "sorted", "str", "sum", "tuple", "zip",
-		"Exception", "RuntimeError", "ValueError",
+		"max", "min", "range", "reversed", "round", "set", "sorted", "str", "sum", "tuple", "zip",
+		"Exception", "KeyError", "RuntimeError", "ValueError",
 	)
 }
-RESERVED = {"define_tool", "math", *SAFE_BUILTINS}
 
 
 class BudgetExceeded(BaseException):
-	"""Raised inside tool code that runs too long. A BaseException, so `except Exception` in the code cannot swallow it."""
+	"""Raised inside code that runs too long. A BaseException, so `except Exception` in the code cannot swallow it."""
 
 
-def _check_name(name: str, what: str) -> None:
-	if not NAME.match(name) or keyword.iskeyword(name):
-		raise ValueError(f"bad {what} name {name!r}: use 1-40 lowercase letters, digits and _, starting with a letter")
+class _AddTicks(ast.NodeTransformer):
+	"""Calls _tick() on every loop iteration and function call, so no program can run forever."""
+
+	def _tick(self) -> ast.Call:
+		return ast.Call(func=ast.Name(id="_tick", ctx=ast.Load()), args=[], keywords=[])
+
+	def _in_body(self, node: Any) -> Any:
+		self.generic_visit(node)
+		node.body.insert(0, ast.copy_location(ast.Expr(self._tick()), node))
+		return node
+
+	visit_For = visit_While = visit_FunctionDef = _in_body
+
+	def visit_comprehension(self, node: ast.comprehension) -> ast.comprehension:
+		self.generic_visit(node)
+		node.ifs.insert(0, self._tick())
+		return node
+
+	def visit_Lambda(self, node: ast.Lambda) -> ast.Lambda:
+		self.generic_visit(node)
+		node.body = ast.copy_location(ast.IfExp(test=self._tick(), body=node.body, orelse=ast.Constant(None)), node)
+		return node
 
 
-def _globals_used(code: CodeType) -> set[str]:
-	"""Names the code reads from module scope, in nested functions too."""
-	names = {
-		str(i.argval)
-		for i in dis.get_instructions(code)
-		if i.opname in ("LOAD_GLOBAL", "LOAD_NAME", "LOAD_FROM_DICT_OR_GLOBALS")
-	}
+def _check(tree: ast.Module) -> None:
+	for node in ast.walk(tree):
+		line = getattr(node, "lineno", "?")
+		if isinstance(node, (ast.Import, ast.ImportFrom)):
+			modules = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module]
+			if modules != ["math"]:
+				raise ValueError(f"line {line}: only math can be imported")
+		if isinstance(node, (ast.AsyncFunctionDef, ast.ClassDef, ast.Match)):
+			raise ValueError(f"line {line}: async, class and match are not supported")
+		if isinstance(node, ast.Attribute) and node.attr.startswith(INTERNALS):
+			raise ValueError(f"line {line}: attribute {node.attr} is not allowed")
+		if isinstance(node, ast.Attribute) and node.attr in ("format", "format_map"):  # its fields can read internals
+			raise ValueError(f"line {line}: use an f-string instead of {node.attr}")
+		for field in ("id", "arg", "name", "asname"):  # variables, parameters, functions and exceptions, imports
+			name = getattr(node, field, None)
+			if isinstance(name, str) and name.startswith("_") and name != "_":
+				raise ValueError(f"line {line}: name {name} is not allowed")
+
+
+def _names(code: CodeType, ops: tuple[str, ...]) -> set[str]:
+	"""Module-level names the code uses with the given kinds of instruction, in nested functions too."""
+	names = {str(i.argval) for i in dis.get_instructions(code) if i.opname in ops}
 	for const in code.co_consts:
 		if isinstance(const, CodeType):
-			names |= _globals_used(const)
+			names |= _names(const, ops)
 	return names
 
 
+def _describe(node: ast.FunctionDef) -> dict:
+	args = node.args.posonlyargs + node.args.args
+	required = args[: len(args) - len(node.args.defaults)]
+	required += [a for a, default in zip(node.args.kwonlyargs, node.args.kw_defaults) if default is None]
+	return {
+		"source": ast.unparse(node),
+		"params": [a.arg for a in args + node.args.kwonlyargs],
+		"required": [a.arg for a in required],
+	}
+
+
+def _import(name: str, *_: Any) -> Any:
+	return {"math": math}[name]
+
+
 class CodeTools:
-	"""The tools defined during one episode."""
+	"""The agent's Python session for one episode."""
 
 	def __init__(self, base: dict[str, Callable[..., Any]]) -> None:
-		self.params: dict[str, dict[str, str]] = {}
-		self.lines = 0
-		self.base_calls = 0
-		self.ns: dict[str, Any] = {"__builtins__": SAFE_BUILTINS, "math": math}
+		self.functions: dict[str, dict] = {}  # functions the agent defined: name -> source, params, required params
+		self.ticks = 0
+		self.actions: list[str] = []
+		self.printed: list[str] = []
+		self.builtins = {**SAFE_BUILTINS, "print": self._print, "__import__": _import}
+		self.reserved = {*base, *self.builtins, "math", "run_python"}
+		self.ns: dict[str, Any] = {"__builtins__": self.builtins, "math": math, "_tick": self._tick}
 		for name, fn in base.items():
-			self.ns[name] = self._counted(fn)
+			self.ns[name] = self._recorded(name, fn) if name != "get_scene" else fn
 
-	def _counted(self, fn: Callable[..., Any]) -> Callable[..., Any]:
+	def _tick(self) -> bool:
+		self.ticks += 1
+		if self.ticks > MAX_TICKS:
+			raise BudgetExceeded(f"stopped after {MAX_TICKS} loop iterations and function calls")
+		return True
+
+	def _print(self, *args: Any, sep: str = " ", end: str = "\n") -> None:
+		self.printed.append(sep.join(str(a) for a in args) + end)
+
+	def _recorded(self, name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
 		def wrapper(*args: Any, **kwargs: Any) -> Any:
-			self.base_calls += 1
-			if self.base_calls > MAX_BASE_CALLS:
-				raise BudgetExceeded(f"more than {MAX_BASE_CALLS} base tool calls")
-			return fn(*args, **kwargs)
+			if len(self.actions) >= MAX_ACTIONS:
+				raise BudgetExceeded(f"stopped after {MAX_ACTIONS} robot actions")
+			result = fn(*args, **kwargs)
+			shown = [_short(a) for a in args] + [f"{k}={_short(v)}" for k, v in kwargs.items()]
+			self.actions.append(f"{name}({', '.join(shown)}) -> {result}")
+			return result
 
 		return wrapper
 
-	def has(self, name: str) -> bool:
-		return name in self.params
-
-	def define(self, name: str, params: dict[str, str], code: str) -> dict:
-		_check_name(name, "tool")
-		if name in RESERVED or (name in self.ns and name not in self.params):
-			raise ValueError(f"{name!r} is already taken by a built-in tool or name")
-		for p, t in params.items():
-			_check_name(p, "parameter")
-			if t not in TYPES:
-				raise ValueError(f"parameter {p!r} has type {t!r}; use one of {sorted(TYPES)}")
-		source = f"<tool {name}>"
-		try:
-			body = ast.parse(textwrap.dedent(code), filename=source).body
-		except SyntaxError as e:
-			raise ValueError(f"SyntaxError at line {e.lineno}: {e.msg}") from None
-		for node in ast.walk(ast.Module(body=body, type_ignores=[])):
-			if isinstance(node, (ast.Import, ast.ImportFrom, ast.Global, ast.Nonlocal)):
-				raise ValueError(f"line {node.lineno}: imports, global and nonlocal are not allowed")
-			attr = node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
-			if attr.startswith("_") and attr != "_":  # a bare _ (throwaway variable) reaches nothing
-				raise ValueError(f"line {node.lineno}: names starting with _ are not allowed ({attr})")
-		module = ast.parse(f"def {name}({', '.join(params)}):\n\tpass", filename=source)
-		module.body[0].body = body or [ast.Pass()]
-		ast.fix_missing_locations(module)
-		compiled = compile(module, source, "exec")
-		# Catch unknown names now, not on every call: models often assume the scene's values are variables.
-		unknown = sorted(_globals_used(compiled) - set(self.ns) - set(SAFE_BUILTINS) - {name})
-		if unknown:
-			functions = ", ".join(n for n in self.ns if n not in ("__builtins__", "math"))
-			raise ValueError(
-				f"unknown names {unknown}. Tool code sees only its parameters, its own variables, math, basic builtins and "
-				f"these functions: {functions}. Read positions from get_scene(), "
-				'e.g. x, y, z = get_scene()["blocks"]["red_block"]'
-			)
-		exec(compiled, self.ns)
-		self.params[name] = dict(params)
-		return {"ok": True, "defined": name, "params": params}
-
 	def call(self, name: str, args: dict) -> dict:
-		fn = self.ns[name]
-		kwargs = {p: TYPES[t](args[p]) for p, t in self.params[name].items()}
-		self.lines = self.base_calls = 0
+		"""Call a function the agent defined, as a one-line program."""
+		return self.run(f"print({name}(**{args!r}))")
 
-		def trace_lines(frame: Any, event: str, arg: Any) -> Any:
-			if event == "line":
-				self.lines += 1
-				if self.lines > MAX_LINES:
-					raise BudgetExceeded(f"more than {MAX_LINES} lines run")
-			return trace_lines
+	def run(self, code: str) -> dict:
+		self.ticks, self.actions, self.printed = 0, [], []
+		error = self._execute(textwrap.dedent(code))
+		reply: dict[str, Any] = {"ok": error is None}
+		if error is not None:
+			reply["error"] = error
+		if not self.actions:
+			reply["note"] = "No robot action ran, so nothing moved."
+		else:
+			hidden = len(self.actions) - SHOWN_ACTIONS
+			reply["robot_actions"] = ([f"({hidden} earlier)"] if hidden > 0 else []) + self.actions[-SHOWN_ACTIONS:]
+		if self.printed:
+			reply["printed"] = "".join(self.printed)[-MAX_PRINTED:]
+		return reply
 
-		def trace_calls(frame: Any, event: str, arg: Any) -> Any:
-			# Count lines only in tool code, so the sim's own Python is not slowed down.
-			return trace_lines if frame.f_code.co_filename.startswith("<tool ") else None
-
-		previous = sys.gettrace()
-		sys.settrace(trace_calls)
+	def _execute(self, code: str) -> str | None:
+		"""Run the code in the session. Returns the error, or None."""
 		try:
-			return {"result": fn(**kwargs)}
+			tree = ast.parse(code, filename=SOURCE)
+			_check(tree)
+			defined = {n.name: _describe(n) for n in tree.body if isinstance(n, ast.FunctionDef)}
+			compiled = compile(ast.fix_missing_locations(_AddTicks().visit(tree)), SOURCE, "exec")
+		except SyntaxError as e:
+			return f"SyntaxError at line {e.lineno}: {e.msg}. Nothing was run."
+		except ValueError as e:
+			return f"{e}. Nothing was run."
+		stored = _names(compiled, ("STORE_NAME", "STORE_GLOBAL", "DELETE_NAME", "DELETE_GLOBAL"))
+		taken = sorted((stored & self.reserved) - {"math"})
+		if taken:
+			return f"these names are built in, pick others: {', '.join(taken)}. Nothing was run."
+		# Unknown names are caught before the robot moves: models often assume the scene's values are variables.
+		unknown = sorted(_names(compiled, ("LOAD_NAME", "LOAD_GLOBAL")) - stored - set(self.ns) - set(self.builtins))
+		if unknown:
+			known = [n for n in self.ns if n not in ("__builtins__", "_tick")]
+			return f"unknown names: {', '.join(unknown)}. You can use: {', '.join(known)}. Nothing was run."
+		try:
+			exec(compiled, self.ns)
 		except (Exception, BudgetExceeded) as e:
-			frames = [f for f in traceback.extract_tb(e.__traceback__) if f.filename.startswith("<tool ")]
-			where = f" in {frames[-1].filename[6:-1]} line {frames[-1].lineno}" if frames else ""
-			raise ValueError(f"{type(e).__name__}{where}: {e}") from None
+			lines = [f.lineno for f in traceback.extract_tb(e.__traceback__) if f.filename == SOURCE]
+			return f"{type(e).__name__} at line {lines[-1] if lines else '?'}: {e}"
 		finally:
-			sys.settrace(previous)
+			self.functions.update({n: d for n, d in defined.items() if n in self.ns})
+		return None
+
+
+def _short(value: Any) -> str:
+	return str(round(value, 3)) if isinstance(value, float) else repr(value)

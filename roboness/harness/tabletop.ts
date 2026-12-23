@@ -1,51 +1,62 @@
-// Tabletop robot actions (forwarded to roboness/sim/server.py), the tools the agent writes at runtime, and the system
-// prompt for each action level.
+// Tabletop robot actions (forwarded to roboness/sim/server.py), the Python the agent writes at runtime,
+// and the system prompt for each action level.
 
 import type { JsonObject, Tool } from "@earendil-works/pi-ai";
-import { map, num, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-schema";
+import { num, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import { HttpEnv } from "./env.ts";
 
 /** skill: pick and place (motion is scripted). primitive: move_to and the gripper (the model plans every motion). */
 export type ToolSet = "skill" | "primitive";
 
-const BASE_TOOLS: Record<ToolSet, string> = {
-	skill: "pick(block) and place(x=0, y=0, on=None)",
-	primitive: "move_to(x, y, z), open_gripper() and close_gripper()",
+const SIGNATURES: Record<ToolSet, string> = {
+	skill: "pick(block), place(x, y) or place(on=block)",
+	primitive: "move_to(x, y, z), close_gripper(), open_gripper()",
 };
 
-const defineToolParams = obj({
-	name: str({ pattern: "^[a-z][a-z0-9_]{0,39}$", description: "New tool name, e.g. pick_from_above" }),
-	description: str({ description: "What the tool does, shown to you with the tool from the next step on" }),
-	params: map(oneOf(["number", "string"]), {
-		description: 'Parameter names and types, e.g. {"block": "string", "z": "number"}. All are required.',
-	}),
-	code: str({ description: "Python function body; the parameters are local variables. Use return for the result." }),
-});
+const EXAMPLES: Record<ToolSet, string> = {
+	skill: [
+		"def put(block, zone):",
+		'    x, y = get_scene()["zones"][zone]["center"]',
+		"    return pick(block), place(x, y)",
+		"",
+		'print(put("purple_block", "purple_zone"))',
+	].join("\n"),
+	primitive: [
+		"def above(block, z):",
+		'    x, y, _ = get_scene()["blocks"][block]',
+		"    return move_to(x, y, z)",
+		"",
+		'print(above("purple_block", 0.15))',
+	].join("\n"),
+};
 
-type ToolDefinition = Static<typeof defineToolParams>;
-
-/** The meta tool that lets the agent add a tool, written in Python, for the rest of the episode. */
-function defineTool(set: ToolSet): Tool {
+/** Runs Python at once in the sim server. Functions it defines stay, so this is also how the agent makes new tools. */
+function runPython(set: ToolSet): Tool {
 	return {
-		name: "define_tool",
-		description:
-			"Write a new tool in Python when a sequence of actions repeats or needs computation. It is offered from the next step until the episode ends; defining the same name again replaces it. " +
-			`The code can call ${BASE_TOOLS[set]}, get_scene() and tools you defined earlier as Python functions (each returns a dict, like the tool results you see), and use math and basic builtins. ` +
-			'Read positions with get_scene(), e.g. x, y, z = get_scene()["blocks"]["red_block"]; nothing else is in scope. ' +
-			"No imports, and no names starting with _. One call to the tool counts as one action. A tool that returned an error fails the same way until you define it again.",
-		parameters: defineToolParams,
+		name: "run_python",
+		description: [
+			"Run a Python program on the robot now. Use it when the direct tools are not enough: loops, arithmetic on positions, or a routine you need more than once.",
+			`Functions you can call: ${SIGNATURES[set]}, get_scene(). Each returns a dict. get_scene() returns the current state in the same form you are given it.`,
+			"Functions you define stay for the rest of the episode: later programs can use them, and you can call each one directly as a tool. Only math can be imported.",
+			"You get back the robot actions that ran, anything you print, and the error if it failed. Actions before an error have already happened.",
+			`Example:\n${EXAMPLES[set]}`,
+		].join("\n"),
+		parameters: obj({ code: str({ description: "The Python program" }) }),
 	};
 }
 
-/** The actions offered for a tool set. The scene is not a tool: the loop gives it to the model every step. */
-export function tabletopTools(set: ToolSet): Tool[] {
+/**
+ * The actions offered for a tool set, plus run_python when `code` is on. The scene is not a tool: the loop gives it to
+ * the model every step.
+ */
+export function tabletopTools(set: ToolSet, code: boolean): Tool[] {
 	const base: Tool[] =
 		set === "skill"
 			? [
 					{
 						name: "pick",
 						description:
-							"Pick up a block by name with a top-down grasp and lift it to a safe height. Fails if already holding a block.",
+							"Pick up a block by name with a top-down grasp and lift it to z=0.15. The block stays held. Fails if already holding a block.",
 						parameters: obj({ block: str({ description: "Block name, e.g. red_block" }) }),
 					},
 					{
@@ -78,32 +89,44 @@ export function tabletopTools(set: ToolSet): Tool[] {
 						parameters: obj({}),
 					},
 				];
-	return [...base, defineTool(set)];
+	return code ? [...base, runPython(set)] : base;
 }
 
-/** A tabletop sim server. A successful define_tool adds the new tool to the ones offered to the model. */
+/** Reply of the sim server to run_python and to calls of functions defined in it. */
+interface PythonReply {
+	/** Every function the agent has defined so far. */
+	functions: Record<string, { source: string; params: string[]; required: string[] }>;
+	[field: string]: unknown;
+}
+
+/** A tabletop sim server. Functions the agent defines in run_python are offered as tools from the next step on. */
 export class TabletopEnv extends HttpEnv {
+	private fixed: Tool[] = [];
+
+	async reset(body: JsonObject, tools: Tool[]): Promise<any> {
+		this.fixed = tools;
+		// The sim limits the agent's Python to the actions this episode offers.
+		return super.reset({ ...body, tools: tools.map((t) => t.name) }, tools);
+	}
+
 	async act(name: string, args: JsonObject): Promise<string> {
-		if (name !== "define_tool") return super.act(name, args);
-		const def = args as ToolDefinition; // validated against defineToolParams by the loop
-		let reply: unknown;
+		if (name !== "run_python" && this.fixed.some((t) => t.name === name)) return super.act(name, args);
 		try {
-			reply = await this.post("/call", { tool: name, args });
+			const { functions, ...result }: PythonReply = await this.post("/call", { tool: name, args });
+			const written = Object.entries(functions)
+				.filter(([fn]) => /^[A-Za-z0-9_]{1,64}$/.test(fn)) // what model APIs accept as a tool name
+				.map(([fn, { source, params, required }]) => ({
+					name: fn,
+					description: `You wrote this function with run_python:\n${source}`,
+					parameters: obj(
+						Object.fromEntries(params.map((p) => [p, required.includes(p) ? unknown() : opt(unknown())])),
+					),
+				}));
+			this.tools = [...this.fixed, ...written];
+			return JSON.stringify(result);
 		} catch (err) {
 			return `error: ${(err as Error).message}`;
 		}
-		const parameters = obj(
-			Object.fromEntries(
-				Object.entries(def.params).map(([p, type]) => [p, type === "number" ? num() : str()] as const),
-			),
-		);
-		const tool: Tool = {
-			name: def.name,
-			description: `${def.description}\n\nYou wrote this tool. Its Python body:\n${def.code}`,
-			parameters,
-		};
-		this.tools = [...this.tools.filter((t) => t.name !== def.name), tool];
-		return JSON.stringify(reply);
 	}
 }
 
@@ -123,6 +146,5 @@ export function tabletopPrompt(set: ToolSet): string {
 		"Blocks are 4 cm cubes named by color (e.g. red_block). Zones are flat 10 cm squares on the table; a block is in a zone when its center is inside the square.",
 		"Each step you get the task, the steps taken so far and the current scene: end-effector position, gripper state, held block, every block's center [x,y,z] and every zone's center and size.",
 		control,
-		"If no tool fits or you would repeat the same actions, write one with define_tool and call it in a later step.",
 	].join("\n");
 }
